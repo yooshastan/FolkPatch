@@ -6,6 +6,7 @@ import java.net.URI
 import java.util.Properties
 import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.agp.app)
@@ -396,12 +397,101 @@ tasks.register<Copy>("mergeScripts") {
     }
 }
 
+// Streaming SHA-256 of a file, as a lowercase hex string.
+fun sha256Hex(file: File): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+    }
+    return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+}
+
+// Build-provenance guard for the KernelPatch native components.
+//
+// The download tasks above silently fall back to the upstream LyraVoid/KernelPatch
+// release binaries whenever -PkernelPatchArtifacts is not supplied. That is the
+// correct default for an ordinary manager build, but it means a build intended to
+// carry locally-built experimental natives can ship upstream ones with no warning
+// (detectable only by hashing the finished APK). This task records the source and
+// SHA-256 of each packaged native and, when -PrequireLocalKernelPatch=true, fails
+// the build if a component that supports local override was in fact downloaded.
+//
+// Source of truth for "where did this come from" is the <dest>.version marker that
+// registerDownloadTask writes: "local" for an applied override, otherwise the
+// upstream version string. This stays correct across upstream version bumps, so no
+// digest needs to be hard-coded. The task only inspects build inputs; it does not
+// change runtime behaviour, signing, or boot images.
+run {
+    val kpImgFile = File("${project.projectDir}/src/main/assets/kpimg")
+    val kpToolsFile = File("${project.projectDir}/libs/arm64-v8a/libkptools.so")
+    val kpatchFile = File("${project.projectDir}/libs/arm64-v8a/libkpatch.so")
+    val requireLocalKp =
+        (project.providers.gradleProperty("requireLocalKernelPatch").orNull ?: "false").toBoolean()
+    val kpArtifactsDir = project.providers.gradleProperty("kernelPatchArtifacts").orNull
+    val provenanceOut = File("${project.projectDir}/build/outputs/kernelpatch-provenance.txt")
+
+    tasks.register("verifyKernelPatchProvenance") {
+        dependsOn("downloadKpimg", "downloadKptools", "downloadCompatKpatch")
+        doLast {
+            // name, packaged file, whether a local override is supported for it.
+            // kpatch (libkpatch.so) is a legacy compat shim with no local override,
+            // so it is recorded for provenance but never gated.
+            val components = listOf(
+                Triple("kpimg", kpImgFile, true),
+                Triple("kptools", kpToolsFile, true),
+                Triple("kpatch", kpatchFile, false),
+            )
+            val lines = mutableListOf<String>()
+            val problems = mutableListOf<String>()
+
+            if (requireLocalKp && kpArtifactsDir == null) {
+                problems += "-PrequireLocalKernelPatch=true but -PkernelPatchArtifacts=<dir> was not supplied."
+            }
+
+            for ((name, file, overridable) in components) {
+                if (!file.isFile || file.length() == 0L) {
+                    problems += "$name missing or empty at ${file.absolutePath}"
+                    lines += "$name: MISSING (${file.absolutePath})"
+                    continue
+                }
+                val markerFile = File("${file.path}.version")
+                val marker = if (markerFile.isFile) markerFile.readText().trim() else "unknown"
+                val source = if (marker == "local") "local-override" else "upstream-download($marker)"
+                lines += "$name: source=$source size=${file.length()} sha256=${sha256Hex(file)} path=${file.absolutePath}"
+                if (overridable && requireLocalKp && marker != "local") {
+                    problems += "$name was packaged as $source but a local build was required. " +
+                        "Build KernelPatch, collect kpimg-android and kptools-android into one directory, " +
+                        "then pass -PkernelPatchArtifacts=<absolute-dir> (optionally with -PrequireLocalKernelPatch=true)."
+                }
+            }
+
+            provenanceOut.parentFile.mkdirs()
+            provenanceOut.writeText(lines.joinToString("\n") + "\n")
+            println("KernelPatch native provenance:")
+            lines.forEach { println("  - $it") }
+            println("  (written to ${provenanceOut.absolutePath})")
+
+            if (problems.isNotEmpty()) {
+                throw GradleException(
+                    "KernelPatch provenance check failed:\n" + problems.joinToString("\n") { " - $it" }
+                )
+            }
+        }
+    }
+}
+
 tasks.getByName("preBuild").dependsOn(
     "downloadKpimg",
     "downloadKptools",
     "downloadCompatKpatch",
     "downloadJailbreakKo",
     "mergeScripts",
+    "verifyKernelPatchProvenance",
 )
 
 // https://github.com/bbqsrc/cargo-ndk
