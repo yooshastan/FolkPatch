@@ -147,7 +147,8 @@ android {
         buildConfigField("String", "buildKPV", "\"$kernelPatchVersion\"")
         buildConfigField("boolean", "DEBUG_FAKE_ROOT", localProperties.getProperty("debug.fake_root", "false"))
 
-        base.archivesName = "FolkPatch_${managerVersionCode}_${managerVersionName}_on_${branchName}"
+        val archiveBranchName = branchName.replace(Regex("[^A-Za-z0-9._-]"), "-")
+        base.archivesName = "FolkPatch_${managerVersionCode}_${managerVersionName}_on_${archiveBranchName}"
 
         ndk.abiFilters.addAll(arrayOf("arm64-v8a"))
         externalNativeBuild {
