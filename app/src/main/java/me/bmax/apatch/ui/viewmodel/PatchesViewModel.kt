@@ -167,9 +167,8 @@ class PatchesViewModel : ViewModel() {
     private fun parseBootimg(bootimg: String) {
         val result = shellForResult(
             getShell(),
-            "cd $patchDir",
-            "./kptools unpacknolog $bootimg",
-            "./kptools -l -i kernel",
+            // Stop at the first failure instead of masking unpack errors with a missing kernel.
+            "cd $patchDir && ./kptools unpacknolog $bootimg && ./kptools -l -i kernel",
         )
         if (result.isSuccess) {
             try {
