@@ -23,6 +23,13 @@ ARCH=$(getprop ro.product.cpu.abi)
 # Load utility functions
 . ./util_functions.sh
 
+# --- Linux 7.x (place-relative kallsyms) patch path -------------------------
+# On modern (place-relative) kernels, kptools refuses to patch unless this flag
+# is set, and then still requires exact-image verification before it will emit a
+# boot image. Setting it here lets the in-app patcher use the same offline-
+# verified path the host patcher uses for the Axion 2.9 kernel.
+export KP_AXION29_OFFLINE_TEST=1
+
 echo "****************************"
 echo " FolkPatch Boot Image Patcher"
 echo "****************************"
