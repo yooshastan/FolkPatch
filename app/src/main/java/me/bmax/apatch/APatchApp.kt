@@ -354,6 +354,34 @@ class APApplication : Application(), Thread.UncaughtExceptionHandler, ImageLoade
 
         private fun resolveSuperKey(): String {
             APatchKeyHelper.setSharedPreferences(sharedPreferences)
+
+            // Out-of-band install support: when the kernel was patched by host/
+            // offline tooling, the app never recorded the SuperKey through the in-
+            // app patch flow, so there is nothing for resolveSuperKey to find and
+            // the app falls back to "su" (signature auth), which a self-signed
+            // manager fails -> KernelPatch shows as not installed even though it is
+            // live and granting root. Allow a one-shot import: the user writes the
+            // key into the app's files dir (via `run-as <pkg>` on a debug build, or
+            // as root), it is validated against the running kernel with the same
+            // SUPERCALL_HELLO check as normal recognition, moved into the regular
+            // encrypted store, and the import file is deleted.
+            try {
+                val importFile = File(apApp.filesDir, "superkey_import")
+                if (importFile.exists()) {
+                    val imported = importFile.readText().trim()
+                    importFile.delete()
+                    if (imported.isNotEmpty() && imported != "su" && Natives.nativeReady(imported)) {
+                        APatchKeyHelper.writeSPSuperKey(imported)
+                        Log.i(TAG, "imported SuperKey from file; kernel accepted it")
+                        return imported
+                    } else {
+                        Log.w(TAG, "superkey_import present but kernel rejected it (empty or wrong key)")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "SuperKey import failed", e)
+            }
+
             val savedKey = APatchKeyHelper.readSPSuperKey()
 
             if (Natives.nativeReady("su")) {
