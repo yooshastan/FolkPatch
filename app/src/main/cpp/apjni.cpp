@@ -26,10 +26,14 @@ jboolean nativeReady(JNIEnv *env, jobject /* this */, jstring super_key_jstr) {
     // --- bridge probe (temporary): show the raw SUPERCALL_HELLO return so we can
     // tell an authed magic (0x11581158) from a fall-through to the real truncate
     // syscall (a negative errno, e.g. -2 ENOENT). keylen confirms the key is intact.
+    errno = 0;
     long raw = sc_hello(super_key.get());
+    int e1 = errno;
+    errno = 0;
     long rawsu = sc_hello("su");
-    LOGE("nativeReady probe: key sc_hello=0x%lx (%ld) keylen=%zu | su sc_hello=0x%lx (%ld) | magic=0x%x",
-         raw, raw, strlen(super_key.get()), rawsu, rawsu, SUPERCALL_HELLO_MAGIC);
+    int e2 = errno;
+    LOGE("nativeReady probe: key sc_hello=0x%lx errno=%d keylen=%zu | su sc_hello=0x%lx errno=%d | magic=0x%x",
+         raw, e1, strlen(super_key.get()), rawsu, e2, SUPERCALL_HELLO_MAGIC);
     return raw == SUPERCALL_HELLO_MAGIC;
 }
 
